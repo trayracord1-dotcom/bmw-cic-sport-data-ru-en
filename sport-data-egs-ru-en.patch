@@ -1,0 +1,381 @@
+diff --git a/sport-data/assets/sdata/SDPlugin.xml b/sport-data/assets/sdata/SDPlugin.xml
+index ea0bc1d..09535f7 100644
+--- a/sport-data/assets/sdata/SDPlugin.xml
++++ b/sport-data/assets/sdata/SDPlugin.xml
+@@ -34,6 +34,7 @@
+       <raDataModel id="1565" />
+       <raDataModel id="1566" />
+       <raDataRequestModel id="531" modelType="vehicle.tankrange" />
++      <raDataRequestModel id="533" modelType="mmi.language" />
+     </models>
+     <hmiStates>
+       <hmiState id="1050" text="Sport Data">
+diff --git a/sport-data/include/sdata/sd_core_abi.h b/sport-data/include/sdata/sd_core_abi.h
+index 002f5b0..bdc061d 100644
+--- a/sport-data/include/sdata/sd_core_abi.h
++++ b/sport-data/include/sdata/sd_core_abi.h
+@@ -56,7 +56,8 @@ enum {
+ 
+     /* 原厂数据请求模型（v7 已彻底移除车速 vehicle.speed） */
+     SD_DATA_TANKRANGE    = 531u,
+-    SD_DATA_MILEAGE      = 532u
++    SD_DATA_MILEAGE      = 532u,
++    SD_DATA_LANGUAGE     = 533u
+ };
+ 
+ /* 车机内部持久存储路径（绝不触碰 CarPlay /mnt/hbdebug/cpl/） */
+diff --git a/sport-data/include/sdata/telemetry.h b/sport-data/include/sdata/telemetry.h
+index 69545a0..2bb8541 100644
+--- a/sport-data/include/sdata/telemetry.h
++++ b/sport-data/include/sdata/telemetry.h
+@@ -39,6 +39,7 @@ enum {
+     SDATA_CH_SPD,        /* 车速 (km/h, 整数) */
+     SDATA_CH_VOLT,       /* 蓄电池电压 (0.1 V 定点整数, 如 142 => 14.2V) */
+     SDATA_CH_FUEL,       /* 剩余燃油 (0.1 L 定点整数, 如 385 => 38.5L) */
++    SDATA_CH_ATF,        /* Transmission fluid temperature (integer °C). */
+     SDATA_CH_COUNT
+ };
+ 
+@@ -61,6 +62,10 @@ enum {
+ #define SDATA_PID_MAX_RULES 64u
+ #define SDATA_PID_MAX_REQ   16u
+ #define SDATA_DEFAULT_TIMEOUT_MS 5000u
++#define SDATA_LANG_RU 3 /* Split-screen overlay language. */
++#define SDATA_LANG_EN_ATF 4 /* English ATF split-screen overlay. */
++
++int sdata_egs_supports_atf(const uint8_t *ident, size_t size);
+ 
+ typedef enum {
+     SDATA_ENC_U8 = 0,
+diff --git a/sport-data/src/core/telemetry.c b/sport-data/src/core/telemetry.c
+index 4a3820b..ed4354b 100644
+--- a/sport-data/src/core/telemetry.c
++++ b/sport-data/src/core/telemetry.c
+@@ -9,6 +9,16 @@
+ #include "sdata/statusbar_b0909.h"
+ #include <string.h>
+ 
++/* SP-Daten D_EGS group identification and GS19 variants were checked offline.
++ * Retain the shorter identification form already verified on GS19D 0204/534C. */
++int sdata_egs_supports_atf(const uint8_t *ident, size_t size)
++{
++    if (!ident || size < 14u || ident[0] != 0x5au || ident[1] != 0x80u ||
++        ident[10] != 0x02u || ident[11] > 4u) return 0;
++    return size >= 31u ||
++        (ident[11] == 4u && ident[12] == 0x53u && ident[13] == 0x4cu);
++}
++
+ static int32_t elapsed_ms(uint32_t now_ms, uint32_t then_ms)
+ {
+     return (int32_t)(now_ms - then_ms);
+@@ -1079,6 +1089,10 @@ void sdata_format_split_title_lang(const sdata_telemetry_t *t,
+     const char *base;
+     if (!out || cap == 0u) return;
+     out[0] = '\0';
++    if (lang == SDATA_LANG_RU || lang == SDATA_LANG_EN_ATF) {
++        sdata_str_copy(out, cap, "Sport Data");
++        return;
++    }
+     if (lang == SDATA_LANG_EN) {
+         base = "Sport Data";
+     } else if (lang == SDATA_LANG_ZH_TW) {
+@@ -1312,6 +1326,27 @@ void sdata_format_split_rows_lang(const sdata_telemetry_t *t,
+         col2[i][0] = '\0';
+     }
+ 
++    if (lang == SDATA_LANG_RU || lang == SDATA_LANG_EN_ATF) {
++        static const unsigned channels[5] = {
++            SDATA_CH_WT, SDATA_CH_OIL, SDATA_CH_ATF, SDATA_CH_VOLT, SDATA_CH_FUEL
++        };
++        static const char *const labels_ru[5] = {
++            "°C ОЖ", "°C Масло", "°C АКПП", "В АКБ", "л топл."
++        };
++        static const char *const labels_en[5] = {
++            "°C Coolant", "°C Oil", "°C ATF", "V Battery", "L Fuel"
++        };
++        const char *const *labels = lang == SDATA_LANG_RU ? labels_ru : labels_en;
++        for (i = 0u; i < 5u; ++i) {
++            const sdata_channel_val_t *v = &t->ch[channels[i]];
++            sdata_str_copy(col2[i], 16u, labels[i]);
++            if (!v->valid) sdata_str_copy(col1[i], 32u, "--");
++            else if (i < 3u) sdata_append_i32(col1[i], 32u, v->value);
++            else sdata_append_fixed(col1[i], 32u, v->value, 1u);
++        }
++        return;
++    }
++
+     if (t->ch[SDATA_CH_WT].valid) sdata_append_i32(col1[0], 32u, t->ch[SDATA_CH_WT].value);
+     else sdata_str_copy(col1[0], 32u, "--");
+     sdata_str_copy(col2[0], 16u, is_en ? "\xc2\xb0" "C WT"
+diff --git a/sport-data/src/plugin/sd_core_main.c b/sport-data/src/plugin/sd_core_main.c
+index a03ac68..310b615 100644
+--- a/sport-data/src/plugin/sd_core_main.c
++++ b/sport-data/src/plugin/sd_core_main.c
+@@ -63,6 +63,8 @@ typedef struct sd_core_state {
+     volatile int      poll_mode;
+     int               no_bar, no_split;
+     int               split_enabled;
++    int               egs_atf_supported; /* Polling worker only. */
++    int               cic_language;
+     int               lang;
+ 
+     sdata_telemetry_t tel;
+@@ -403,7 +405,7 @@ static void push_ui(void)
+     char split_title[48];
+     char col1[5][32];
+     char col2[5][16];
+-    int bar_mode, split_en, lang, nat_st, i;
++    int bar_mode, split_en, lang, split_lang, nat_st, i;
+     const char *poll_text;
+     uint32_t now_ms = sdata_clock_ms();
+ 
+@@ -421,8 +423,10 @@ static void push_ui(void)
+     lang     = g_sd.lang;
+     sdata_format_main_lines_lang(&g_sd.tel, bar_mode, split_en, lang, nat_st, lines);
+     (void)sdata_bar_format_slot(bar_mode, &g_sd.tel, top_slot, sizeof(top_slot));
+-    sdata_format_split_title_lang(&g_sd.tel, lang, split_title, sizeof(split_title));
+-    sdata_format_split_rows_lang(&g_sd.tel, lang, col1, col2);
++    split_lang = g_sd.cic_language && g_sd.cic_language != 14
++        ? SDATA_LANG_EN_ATF : SDATA_LANG_RU;
++    sdata_format_split_title_lang(&g_sd.tel, split_lang, split_title, sizeof(split_title));
++    sdata_format_split_rows_lang(&g_sd.tel, split_lang, col1, col2);
+     poll_text = poll_label(lang, g_sd.poll_background);
+     if (g_sd.poll_mode == POLL_IDLE) {
+         top_slot[0] = '\0';
+@@ -831,6 +835,8 @@ static void probe_ecu_ident_all(void)
+     sdata_mutex_lock(&g_sd_mtx);
+     memset(g_sd.ecu_online, 0, sizeof(g_sd.ecu_online));
+     g_sd.ecu_online_count = 0;
++    g_sd.egs_atf_supported = 0;
++    g_sd.tel.ch[SDATA_CH_ATF].valid = 0;
+     sdata_mutex_unlock(&g_sd_mtx);
+ 
+     for (i = 0u; i < 4u && !poll_cancelled(); ++i) {
+@@ -911,6 +917,10 @@ static void probe_ecu_ident_all(void)
+                 /* F190 confirms reachability. Keep its identifier out of snapshots and logs. */
+                 if (used_ident_req == 2 && g_worker_rsp.size > 3u) g_worker_rsp.size = 3u;
+                 sdata_telemetry_set_ecu_ident(&g_sd.tel, ecus[i], g_worker_rsp.bytes, g_worker_rsp.size);
++                if (ecus[i] == SDATA_ECU_EGS && used_ident_req == 0) {
++                    g_sd.egs_atf_supported =
++                        sdata_egs_supports_atf(g_worker_rsp.bytes, g_worker_rsp.size);
++                }
+                 if (ecus[i] == SDATA_ECU_DME && used_ident_req == 0) {
+                     detected_vendor = sdata_extract_1a80_vendor(g_worker_rsp.bytes, g_worker_rsp.size);
+                     if (detected_vendor != SDATA_DME_VENDOR_ANY) g_sd.dme_vendor = detected_vendor;
+@@ -1727,6 +1737,34 @@ static int vehicle_session_silent(int dme_failed, int kombi_failed, int replied)
+     return 1;
+ }
+ 
++static void poll_egs_temperature(void)
++{
++    static const uint8_t req[] = {0x21u, 0x01u};
++    const uint8_t *b = g_worker_rsp.bytes;
++    int enabled, rc;
++    uint8_t nrc = 0u;
++
++    if (!g_sd.egs_atf_supported || !g_sd.tel.moip_connected || poll_cancelled()) return;
++    sdata_mutex_lock(&g_sd_mtx);
++    enabled = g_sd.split_enabled && !g_sd.no_split;
++    sdata_mutex_unlock(&g_sd_mtx);
++    if (!enabled) return;
++
++    rc = sdata_diag_query(&g_sd.moip, (const sdata_moip_cfg_t *)0, SDATA_ECU_EGS,
++                          req, sizeof(req), &g_worker_rsp, &nrc, 350u, 350u);
++    if (poll_cancelled()) return;
++
++    sdata_mutex_lock(&g_sd_mtx);
++    /* GS19D 0204/534C, validated in BMW-CIC-mod Stage 13.2. */
++    if (rc == 0 && g_worker_rsp.size >= 3u && b[0] == 0x61u && b[1] == 0x01u && b[2] != 0xffu) {
++        sdata_telemetry_set_num(&g_sd.tel, SDATA_CH_ATF, (int)b[2] - 40,
++                                SDATA_SRC_MOIP, sdata_clock_ms());
++    } else {
++        g_sd.tel.ch[SDATA_CH_ATF].valid = 0;
++    }
++    sdata_mutex_unlock(&g_sd_mtx);
++}
++
+ static void poll_rules_round(void)
+ {
+     uint32_t i;
+@@ -2593,6 +2631,7 @@ static void *worker_main(void *arg)
+ 
+         if (g_sd.tel.moip_connected) {
+             poll_rules_round();
++            poll_egs_temperature();
+         }
+         if (poll_cancelled()) continue;
+         (void)apply_native_cds_fallback();
+@@ -2756,6 +2795,9 @@ static void on_rhmi_data(uint32_t model_id, const char *utf8_val)
+             g_sd.tel.tank_range_valid = 1;
+             updated = 1;
+         }
++    } else if (model_id == SD_DATA_LANGUAGE && v >= 1 && v <= 23) {
++        updated = g_sd.cic_language != v;
++        g_sd.cic_language = v;
+     } else if (model_id == SD_DATA_MILEAGE) {
+         ++g_sd.tel.rhmi_clock_events;
+     }
+diff --git a/sport-data/src/plugin/sd_plugin_shim.c b/sport-data/src/plugin/sd_plugin_shim.c
+index 9a8c359..4aaa7da 100644
+--- a/sport-data/src/plugin/sd_plugin_shim.c
++++ b/sport-data/src/plugin/sd_plugin_shim.c
+@@ -171,6 +171,7 @@ static const char *volatile         g_load_err_msg = (const char *)0;
+ static volatile int                 g_data_sub_armed = 0;
+ static volatile int                 g_has_rhmi_range = 0;
+ static volatile int32_t             g_rhmi_range = 0;
++static volatile int32_t             g_rhmi_language = 0;
+ static int                          g_range_logged = 0;
+ 
+ /* 实证 _ZTVN3bmw9PluginAppE 布局: vt[-2..-1] + slot 0..22 = 25 词，紧接 vt[23] = -4 (0xfffffffc) */
+@@ -391,9 +392,11 @@ static void arm_rhmi_data_updates(void *app)
+         g_data_sub_armed = 1;
+         if (g_act_data_upd) {
+             g_act_data_upd(target, SD_DATA_TANKRANGE, 1);
++            g_act_data_upd(target, SD_DATA_LANGUAGE, 1);
+         }
+         if (g_req_data_val) {
+             g_req_data_val(target, SD_DATA_TANKRANGE);
++            g_req_data_val(target, SD_DATA_LANGUAGE);
+         }
+     }
+     ui_unlock(locked);
+@@ -581,6 +584,20 @@ static void push_rhmi_cached_to_core_ops(const sd_core_ops_t *core)
+     if (g_has_rhmi_range) {
+         push_rhmi_val_to_core_ops(core, SD_DATA_TANKRANGE, g_rhmi_range);
+     }
++    if (g_rhmi_language) {
++        push_rhmi_val_to_core_ops(core, SD_DATA_LANGUAGE, g_rhmi_language);
++    }
++}
++
++static int on_data_language(void *obj, const void *parcel)
++{
++    int32_t language = 0;
++    (void)obj;
++    if (parcel_read_i32(parcel, &language) && language >= 1 && language <= 23) {
++        g_rhmi_language = language;
++        push_rhmi_val_to_core_ops(g_core, SD_DATA_LANGUAGE, language);
++    }
++    return 1;
+ }
+ 
+ static int on_data_tankrange(void *obj, const void *parcel)
+@@ -1006,6 +1023,7 @@ static void *sd_create(void *dispatcher, const char *name,
+     g_load_err_msg = (const char *)0;
+     g_data_sub_armed = 0;
+     g_has_rhmi_range = 0;
++    g_rhmi_language = 0;
+     g_range_logged = 0;
+     g_loader_started = 0;
+     g_core = (const sd_core_ops_t *)0;
+@@ -1069,6 +1087,7 @@ static void *sd_create(void *dispatcher, const char *name,
+ 
+     resolve_dynamic_helpers(self);
+     add_data_handler(app, SD_DATA_TANKRANGE, &on_data_tankrange);
++    add_data_handler(app, SD_DATA_LANGUAGE, &on_data_language);
+ 
+     shim_trace("sd_create v7 ok");
+ 
+diff --git a/sport-data/tests/test_core.c b/sport-data/tests/test_core.c
+index bc59c93..a0b6668 100644
+--- a/sport-data/tests/test_core.c
++++ b/sport-data/tests/test_core.c
+@@ -922,6 +922,44 @@ static void test_autoprobe_and_utf16(void)
+     printf("[PASS] test_autoprobe_and_utf16\n");
+ }
+ 
++static void test_ru_split_atf(void)
++{
++    sdata_telemetry_t tel;
++    char col1[5][32], col2[5][16];
++    uint8_t ident[31] = {0x5a, 0x80};
++    unsigned profile;
++
++    ident[10] = 2u;
++    for (profile = 0u; profile < 5u; ++profile) {
++        ident[11] = (uint8_t)profile;
++        assert(sdata_egs_supports_atf(ident, sizeof ident));
++        assert(!sdata_egs_supports_atf(ident, 13u));
++    }
++    ident[11] = 5u;
++    assert(!sdata_egs_supports_atf(ident, sizeof ident));
++    ident[11] = 4u;
++    ident[12] = 0x53u;
++    ident[13] = 0x4cu;
++    assert(sdata_egs_supports_atf(ident, 14u));
++    ident[0] = 0x62u;
++    assert(!sdata_egs_supports_atf(ident, sizeof ident));
++
++    sdata_telemetry_init(&tel, 1000u);
++    sdata_telemetry_set_num(&tel, SDATA_CH_RPM, 750, SDATA_SRC_CDS, 10u);
++    sdata_format_split_rows_lang(&tel, SDATA_LANG_RU, col1, col2);
++    assert(strcmp(col1[2], "--") == 0 && strcmp(col2[2], "°C АКПП") == 0);
++
++    sdata_telemetry_set_num(&tel, SDATA_CH_ATF, -5, SDATA_SRC_MOIP, 20u);
++    sdata_format_split_rows_lang(&tel, SDATA_LANG_RU, col1, col2);
++    assert(strcmp(col1[2], "-5") == 0);
++    sdata_format_split_rows_lang(&tel, SDATA_LANG_EN_ATF, col1, col2);
++    assert(strcmp(col1[2], "-5") == 0 && strcmp(col2[2], "°C ATF") == 0);
++
++    sdata_telemetry_expire(&tel, 1020u);
++    sdata_format_split_rows_lang(&tel, SDATA_LANG_RU, col1, col2);
++    assert(strcmp(col1[2], "--") == 0);
++}
++
+ static void test_v7_topbar_menu_and_split(void)
+ {
+     sdata_telemetry_t tel;
+@@ -2346,6 +2384,7 @@ int main(void)
+     test_moip_parse();
+     test_telemetry_ui_and_bar();
+     test_autoprobe_and_utf16();
++    test_ru_split_atf();
+     test_v7_topbar_menu_and_split();
+     test_split_handoff();
+     test_split_trip_writes();
+diff --git a/sport-data/tests/test_sd_plugin_host.c b/sport-data/tests/test_sd_plugin_host.c
+index 4167d16..33e2fbb 100644
+--- a/sport-data/tests/test_sd_plugin_host.c
++++ b/sport-data/tests/test_sd_plugin_host.c
+@@ -768,8 +768,8 @@ int main(int argc, char **argv)
+     }
+     assert(strcmp(top_slot, "92\xc2\xb0" "C") == 0);
+     assert(split_en == 1);
+-    assert(strcmp(col1[0], "92") == 0 && strcmp(col2[0], "\xc2\xb0" "C 水温") == 0);
+-    assert(strcmp(col1[4], "14.8") == 0 && strcmp(col2[4], "L 油量") == 0);
++    assert(strcmp(col1[0], "92") == 0 && strcmp(col2[0], "°C ОЖ") == 0);
++    assert(strcmp(col1[4], "14.8") == 0 && strcmp(col2[4], "л топл.") == 0);
+ 
+     /* 模拟点击「顶栏显示 >」打开二级菜单 */
+     ops->on_action(SD_ACT_OPEN_TOP_MENU);
+@@ -850,9 +850,9 @@ int main(int argc, char **argv)
+             char split_title[48];
+             sdata_native_get_published(top_slot, sizeof(top_slot), &split_en, col1, col2);
+             sdata_native_get_published_split_title(split_title, sizeof(split_title));
+-            assert(strcmp(split_title, "Sport Data \xc2\xb7 Ready") == 0);
++            assert(strcmp(split_title, "Sport Data") == 0);
+         }
+-        assert(strcmp(col2[0], "\xc2\xb0" "C WT") == 0);
++        assert(strcmp(col2[0], "°C ОЖ") == 0);
+ 
+         /* 第 2 次切换 -> 繁體中文 */
+         ops->on_action(SD_ACT_TOGGLE_LANG);
+@@ -867,9 +867,16 @@ int main(int argc, char **argv)
+             char split_title[48];
+             sdata_native_get_published(top_slot, sizeof(top_slot), &split_en, col1, col2);
+             sdata_native_get_published_split_title(split_title, sizeof(split_title));
+-            assert(strcmp(split_title, "運動數據 \xc2\xb7 就緒") == 0);
++            assert(strcmp(split_title, "Sport Data") == 0);
+         }
+-        assert(strcmp(col2[0], "\xc2\xb0" "C 水溫") == 0);
++        assert(strcmp(col2[0], "°C ОЖ") == 0);
++
++        ops->on_rhmi_data(SD_DATA_LANGUAGE, "3");
++        sdata_native_get_published(top_slot, sizeof(top_slot), &split_en, col1, col2);
++        assert(strcmp(col2[2], "°C ATF") == 0);
++        ops->on_rhmi_data(SD_DATA_LANGUAGE, "14");
++        sdata_native_get_published(top_slot, sizeof(top_slot), &split_en, col1, col2);
++        assert(strcmp(col2[2], "°C АКПП") == 0);
+ 
+         /* 第 3 次切换 -> 回到简体中文 */
+         ops->on_action(SD_ACT_TOGGLE_LANG);
