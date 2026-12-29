@@ -16,15 +16,20 @@ A non-commercial modification for the native CarPlay split screen on BMW CIC HIG
 | --- | --- | --- |
 | GS19 / GS19A / GS19B / GS19C | 0200 / 0201 / 0202 / 0203 | Group identification and temperature decoding exercised with synthetic responses through local SP-Daten 67.1 and EdiabasLib. Vehicle test pending. |
 | GS19D | 0204 | Same offline checks. The 0204/534C variant previously supplied live ATF in the BMW-CIC-mod project on an E60. This integration build has yet to be verified in the car. |
-| Other EGS / SMG | — | No verified runtime profile in this build. GSB233 has a distinct temperature representation. EGS_CAS3 is a coding job set. Firmware directory names alone do not identify a diagnostic profile. |
+| GSB233 (ZF 8HP) | 1220 | Identification and temperature decoding checked with synthetic responses using SP-Daten 67.1. Vehicle test pending. |
+| Other EGS / SMG | — | No verified runtime profile in this build. EGS_CAS3 is a coding job set. Firmware directory names alone do not identify a diagnostic profile. |
 
 ATF uses a read-only request to the identified EGS. Missing, invalid and stale values appear as a dash. The application subscribes to CIC's language model for the split pane. Russian CIC selects Russian, other reported languages select English, and a missing language update leaves the Russian fallback. The full page retains its existing language selector. The CIC units payload still needs a hardware capture and validation, so this build displays °C, liters and kilometers.
 
 ## Install
 
-1. Extract the installation ZIP into the root of a FAT32 USB drive. Retain the component licenses and notices.
-2. Use your own authorized MFi files for native CarPlay. See the upstream instructions for CIC coding and installation.
-3. For an existing installation of the combined package, select **Update CarPlay**. Restart as instructed by the installer, then select **Sport Data** in the native split screen.
+[Download v1.1.6-b1107.1](https://github.com/trayracord1-dotcom/bmw-cic-sport-data-ru-en/releases/tag/v1.1.6-b1107.1) for **CIC HIGH B1107-501-1121A Build 11**. The ZIP includes the HmiMain profile. Split-screen layout was checked against HmiMain and simulated on Windows. Vehicle testing is pending.
+
+
+1. Back up your existing setup. Download the installation ZIP from Assets and extract it into the root of a FAT32 USB drive. Retain the component licenses and notices.
+2. Use your own authorized MFi files for native CarPlay. Place them at `MFI/certificate.p7b` and `MFI/identity.pk8`. Check the upstream coding instructions for HU_CIC. REMOTE_HMI and SVS require aktiv.
+3. After CIC boots, insert the drive in the glovebox USB port. Choose **Install CarPlay** for a first install or **Update CarPlay** for an existing installation. Wait for the restart and remove the drive.
+4. In CarPlay press OPTION, enable Split Screen and select **Sport Data**. Check the third row for ATF. Consult SDATA_INSTALL.log if installation fails.
 
 The package targets the CIC's own CarPlay integration. An external MMI box draws its own interface. For a vehicle test, check language switching and compare cold and warm ATF against a diagnostic reference. Record the CIC and EGS variants and omit VINs and credentials when sharing results.
 
